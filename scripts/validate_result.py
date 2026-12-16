@@ -1,9 +1,5 @@
 #!/usr/bin/env python3
-"""Validate and fact-check a result.json produced by the hedging-editor skill.
-
-Checks are conservative and deterministic. Errors are schema/contract failures.
-Warnings ask for manual review of facts, numbers, citations, boundaries, or scope.
-"""
+"""Deterministic contract and preservation-risk validator for hedging-editor v2."""
 from __future__ import annotations
 
 import argparse
@@ -16,10 +12,7 @@ from pathlib import Path
 from typing import Any, Iterable
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-try:
-    import scan_defensive as scanner
-except Exception:
-    scanner = None
+import scan_defensive as scanner
 
 ALLOWED_STATUS = {"success", "partial", "unable_to_determine", "refused", "failed"}
 PLACEHOLDER_RE = re.compile(r"\b(?:TODO|TBD|FIXME|PLACEHOLDER|XXX)\b|\[(?:insert|placeholder|待补|待定)\]", re.IGNORECASE)
@@ -27,10 +20,12 @@ NUMBER_RE = re.compile(r"(?<![A-Za-z_])[-+]?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?(?:%|�
 REF_RE = re.compile(
     r"\[[0-9,;\-–— ]+\]|\([A-Z][A-Za-z\-]+(?:\s+et\s+al\.)?(?:,\s*|\s+)\d{4}[a-z]?(?:;[^()]{0,80})?\)"
     r"|\b(?:Fig(?:ure)?\.?|Table|Eq(?:uation)?\.?|Section|Appendix)\s*[0-9]+[A-Za-z]?\b|(?:图|表|式)\s*[0-9]+[A-Za-z]?"
-    r"|https?://[^\s)）]+|doi:\s*10\.\d{4,9}/[^\s]+"
-    ,
+    r"|https?://[^\s)）]+|doi:\s*10\.\d{4,9}/[^\s]+",
     re.IGNORECASE,
 )
+DIRECT_QUOTE_RE = re.compile(r"“[^”\n]{4,}”|「[^」\n]{4,}」|\"[^\"\n]{4,}\"")
+HEADING_RE = re.compile(r"^(?:#{1,6}\s+.+|(?:第[一二三四五六七八九十0-9]+[章节部分]|[0-9]+(?:\.[0-9]+)*[.、)）]?\s+)\S.*)$")
+MARKER_RE = re.compile(r"^\s*((?:[A-Za-z]{1,3}\d{1,3}|\d{1,3})[.)、:：]|\[[A-Za-z0-9_-]{1,12}\]|【[^】]{1,24}】)", re.MULTILINE)
 
 
 def read_text(path: Path) -> str:
@@ -57,93 +52,15 @@ def discover_case(explicit: str | None) -> Path | None:
     return find_first([Path("/input/case.json"), Path("/app/input/case.json"), Path.cwd() / "case.json"])
 
 
-def extract_material_entries(case_obj: dict[str, Any]) -> list[str]:
-    raw = case_obj.get("materials") or case_obj.get("material_paths") or case_obj.get("files") or []
-    if isinstance(raw, str):
-        return [raw]
-    if isinstance(raw, dict):
-        raw = list(raw.values())
-    out: list[str] = []
-    for item in raw if isinstance(raw, list) else []:
-        if isinstance(item, str):
-            out.append(item)
-        elif isinstance(item, dict):
-            for key in ("path", "material_id", "id", "name", "file"):
-                value = item.get(key)
-                if isinstance(value, str) and value:
-                    out.append(value)
-                    break
-    return out
-
-
-def resolve_material(raw: str, case_path: Path, input_roots: list[Path]) -> Path | None:
-    p = Path(raw).expanduser()
-    candidates: list[Path] = []
-    if p.is_absolute():
-        candidates.append(p)
-    else:
-        candidates.extend([case_path.parent / p, case_path.parent.parent / p])
-        for root in input_roots:
-            candidates.extend([root / p, root / "materials" / Path(raw).name, root / "cases" / Path(raw).name])
-        candidates.extend([Path.cwd() / p, Path.cwd() / "materials" / Path(raw).name])
-    return find_first(candidates)
-
-
-def resolve_materials(case_obj: dict[str, Any], case_path: Path, input_roots: list[Path]) -> tuple[list[tuple[str, Path]], list[str]]:
-    found: list[tuple[str, Path]] = []
-    missing: list[str] = []
-    for raw in extract_material_entries(case_obj):
-        resolved = resolve_material(raw, case_path, input_roots)
-        if resolved is None:
-            missing.append(raw)
-        else:
-            found.append((raw, resolved))
-    return found, missing
-
-
-def guess_roles(found: list[tuple[str, Path]], explicit_original: str | None, explicit_evidence: str | None) -> tuple[Path | None, Path | None, list[tuple[str, Path]]]:
-    original = Path(explicit_original).expanduser().resolve() if explicit_original else None
-    evidence = Path(explicit_evidence).expanduser().resolve() if explicit_evidence else None
-    if original is not None and not original.is_file():
-        original = None
-    if evidence is not None and not evidence.is_file():
-        evidence = None
-    if original is None:
-        for _, path in found:
-            name = path.name.casefold()
-            if any(k in name for k in ("original", "draft", "manuscript", "原稿", "初稿")):
-                original = path
-                break
-        if original is None:
-            for _, path in found:
-                if path.suffix.casefold() == ".txt":
-                    original = path
-                    break
-    if evidence is None:
-        for _, path in found:
-            name = path.name.casefold()
-            if any(k in name for k in ("evidence", "record", "notes", "证据", "记录")):
-                evidence = path
-                break
-        if evidence is None:
-            for _, path in found:
-                if path.suffix.casefold() in (".md", ".txt") and path != original:
-                    evidence = path
-                    break
-    return original, evidence, [(m, p) for m, p in found if p not in {original, evidence}]
-
-
 def normalized_text(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
 
 def split_sentences(text: str) -> list[str]:
-    if scanner is not None:
-        out: list[str] = []
-        for block in scanner.iter_blocks(text):
-            out.extend(scanner.iter_sentences(block))
-        return out
-    return [s.strip() for s in re.split(r"(?<=[。！？；])|(?<=[.!?;])(?=\s|$)|\n+", text) if s.strip()]
+    out: list[str] = []
+    for block in scanner.iter_blocks(text):
+        out.extend(scanner.iter_sentences(block))
+    return out
 
 
 def token_set(text: str) -> set[str]:
@@ -164,9 +81,7 @@ def collect_locked_strings(value: Any, key_path: str = "") -> list[str]:
                 elif isinstance(v, list):
                     out.extend(x.strip() for x in v if isinstance(x, str) and x.strip())
                 elif isinstance(v, dict):
-                    for sub in v.values():
-                        if isinstance(sub, str) and sub.strip():
-                            out.append(sub.strip())
+                    out.extend(x.strip() for x in v.values() if isinstance(x, str) and x.strip())
             out.extend(collect_locked_strings(v, path))
     elif isinstance(value, list):
         for i, v in enumerate(value):
@@ -174,12 +89,38 @@ def collect_locked_strings(value: Any, key_path: str = "") -> list[str]:
     return out
 
 
+def extract_quotes(text: str) -> list[str]:
+    return [m.group(0) for m in DIRECT_QUOTE_RE.finditer(text)]
+
+
+def extract_headings(text: str) -> list[str]:
+    return [line.strip() for line in text.replace("\r\n", "\n").splitlines() if HEADING_RE.match(line.strip())]
+
+
+def extract_markers(text: str) -> list[str]:
+    return [m.group(1).strip() for m in MARKER_RE.finditer(text)]
+
+
+def paragraph_categories(text: str) -> list[set[str]]:
+    return [set(scanner.boundary_categories(block)) for block in scanner.iter_blocks(text)]
+
+
+def strength_counts(text: str) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    for cat, rxs in scanner.STRENGTH_RES.items():
+        n = 0
+        for rx in rxs:
+            n += len(rx.findall(text))
+        counts[cat] = n
+    return counts
+
+
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Validate result.json and flag preservation risks.")
+    parser = argparse.ArgumentParser(description="Validate result.json and preservation risks for hedging-editor v2.")
     parser.add_argument("--case", help="Path to case.json (auto-detects /input/case.json when omitted)")
     parser.add_argument("--result", required=True, help="Path to result.json")
-    parser.add_argument("--original", help="Path to original manuscript")
-    parser.add_argument("--evidence", help="Path to evidence.md / research record")
+    parser.add_argument("--original", help="Override path to original manuscript")
+    parser.add_argument("--evidence", help="Override path to evidence.md / research record")
     parser.add_argument("--audit", help="Optional path to /app/work/edit_audit.md")
     parser.add_argument("--input-root", action="append", default=[], help="Additional root directory for material resolution")
     parser.add_argument("--out", help="Write validation report JSON here")
@@ -220,7 +161,6 @@ def main() -> int:
     check("top_level_object", isinstance(result_obj, dict), "result must be a JSON object")
     if not isinstance(result_obj, dict):
         result_obj = {}
-
     for key in ("case_id", "result", "evidence", "changes", "status", "uncertainties"):
         check(f"required_field_{key}", key in result_obj, f"missing required field: {key}")
 
@@ -233,34 +173,6 @@ def main() -> int:
     if not isinstance(revised_text, str):
         revised_text = ""
 
-    evidence_list = result_obj.get("evidence")
-    check("evidence_is_list", isinstance(evidence_list, list), "evidence must be a list")
-    if not isinstance(evidence_list, list):
-        evidence_list = []
-    check("evidence_nonempty_for_success", not (isinstance(result_obj.get("status"), dict) and result_obj.get("status", {}).get("code") == "success" and len(evidence_list) == 0), "successful result should include at least one evidence entry")
-
-    valid_material_ids: set[str] = set()
-    for raw in extract_material_entries(case_obj):
-        valid_material_ids.add(raw.replace("\\", "/").casefold())
-        valid_material_ids.add(Path(raw).name.casefold())
-    for idx, item in enumerate(evidence_list, start=1):
-        if not isinstance(item, dict):
-            warnings.append(f"evidence[{idx}] is not an object with material_id/supports")
-            continue
-        mid = str(item.get("material_id") or "").strip()
-        supports = str(item.get("supports") or "").strip()
-        if not mid or not supports:
-            warnings.append(f"evidence[{idx}] must contain non-empty material_id and supports")
-        elif valid_material_ids and mid.replace("\\", "/").casefold() not in valid_material_ids:
-            warnings.append(f"evidence[{idx}] material_id {mid!r} does not match a material listed in case.json")
-
-    changes = result_obj.get("changes")
-    check("changes_is_list", isinstance(changes, list), "changes must be a list")
-    if not isinstance(changes, list):
-        changes = []
-    if revised_text and normalized_text(revised_text) != normalized_text("") and changes == [] and isinstance(result_obj.get("status"), dict) and result_obj.get("status", {}).get("code") == "success":
-        warnings.append("changes is empty; confirm whether the original was already appropriate or record the main edits")
-
     status_obj = result_obj.get("status")
     check("status_is_object", isinstance(status_obj, dict), "status must be an object with code/reason")
     status_code = status_obj.get("code") if isinstance(status_obj, dict) else None
@@ -269,6 +181,60 @@ def main() -> int:
     if status_code and status_code != "success":
         check("non_success_has_reason", isinstance(status_reason, str) and bool(status_reason.strip()), "non-success status requires a concrete reason")
 
+    evidence_list = result_obj.get("evidence")
+    check("evidence_is_list", isinstance(evidence_list, list), "evidence must be a list")
+    if not isinstance(evidence_list, list):
+        evidence_list = []
+    if status_code == "success" and not evidence_list:
+        errors.append("successful result should include at least one evidence entry")
+        checks.append({"name": "evidence_nonempty_for_success", "status": "fail", "detail": errors[-1]})
+    else:
+        checks.append({"name": "evidence_nonempty_for_success", "status": "pass", "detail": "passed"})
+
+    material_entries = scanner.extract_material_entries(case_obj)
+    valid_material_ids: set[str] = set()
+    for raw in material_entries:
+        valid_material_ids.add(raw.replace("\\", "/").casefold())
+        valid_material_ids.add(Path(raw).name.casefold())
+    material_errors = 0
+    for idx, item in enumerate(evidence_list, start=1):
+        if not isinstance(item, dict):
+            material_errors += 1
+            warnings.append(f"evidence[{idx}] is not an object with material_id/supports")
+            continue
+        mid = str(item.get("material_id") or "").strip()
+        supports = str(item.get("supports") or "").strip()
+        if not mid or not supports:
+            material_errors += 1
+            warnings.append(f"evidence[{idx}] must contain non-empty material_id and supports")
+        elif valid_material_ids and mid.replace("\\", "/").casefold() not in valid_material_ids:
+            material_errors += 1
+            warnings.append(f"evidence[{idx}] material_id {mid!r} does not match a material listed in case.json")
+        elif len(supports) < 6:
+            warnings.append(f"evidence[{idx}].supports is very short; state the specific fact or boundary supported")
+    if not material_errors:
+        checks.append({"name": "evidence_entries", "status": "pass", "detail": f"{len(evidence_list)} evidence entry/entries validly linked to case materials"})
+
+    changes = result_obj.get("changes")
+    check("changes_is_list", isinstance(changes, list), "changes must be a list")
+    if not isinstance(changes, list):
+        changes = []
+    change_issues = 0
+    for idx, item in enumerate(changes, start=1):
+        if not isinstance(item, dict):
+            change_issues += 1
+            warnings.append(f"changes[{idx}] is not an object; prefer location/action/before/after/defect_type/evidence_anchor/reason")
+            continue
+        for key in ("location", "action", "reason"):
+            if not str(item.get(key) or "").strip():
+                change_issues += 1
+                warnings.append(f"changes[{idx}] missing non-empty {key}")
+        anchor = str(item.get("evidence_anchor") or "").strip()
+        if anchor and not re.search(r"E\d+|B\d+|lock|scope|无|not_applicable|N/?A", anchor, re.IGNORECASE):
+            warnings.append(f"changes[{idx}].evidence_anchor={anchor!r} does not look like an E#/B#/lock reference; verify traceability")
+    if not change_issues:
+        checks.append({"name": "change_entry_fields", "status": "pass", "detail": f"{len(changes)} change entry/entries have core fields"})
+
     unc = result_obj.get("uncertainties")
     check("uncertainties_is_list", isinstance(unc, list), "uncertainties must be a list")
     if not isinstance(unc, list):
@@ -276,19 +242,14 @@ def main() -> int:
     if any(not isinstance(x, str) or not x.strip() for x in unc):
         warnings.append("uncertainties should contain only non-empty strings")
 
-    # Resolve source materials
     input_roots = [Path(p).expanduser().resolve() for p in args.input_root]
     input_roots.extend([Path("/input"), Path("/app/input"), case_path.parent, case_path.parent.parent])
-    found, missing = resolve_materials(case_obj, case_path, input_roots)
-    original, evidence, _others = guess_roles(found, args.original, args.evidence)
+    found, missing = scanner.resolve_materials(case_obj, case_path, input_roots)
+    original, evidence, _others = scanner.guess_roles(found, args.original, args.evidence)
     if missing:
         warnings.append("material paths not found locally: " + ", ".join(missing))
-    if original is None:
-        warnings.append("original manuscript not found locally; structural and numeric checks are limited")
-        original_text = ""
-    else:
-        original_text = read_text(original)
-    check("original_found", original is not None, "original manuscript resolved")
+    original_text = read_text(original) if original is not None else ""
+    check("original_found", original is not None, "original manuscript not found locally; structural checks limited", severity="warning", pass_detail=str(original) if original else None)
     if evidence is not None:
         checks.append({"name": "evidence_file_found", "status": "pass", "detail": str(evidence)})
     else:
@@ -299,27 +260,60 @@ def main() -> int:
         norm_rev = normalized_text(revised_text)
         ratio = difflib.SequenceMatcher(None, norm_orig, norm_rev).ratio()
         checks.append({"name": "text_similarity", "status": "info", "detail": f"SequenceMatcher ratio={ratio:.3f}"})
-        if ratio < 0.50:
-            warnings.append(f"large rewrite detected (similarity {ratio:.2f}); confirm that minimal-edit rule was followed")
+        if ratio < 0.45:
+            warnings.append(f"large rewrite detected (similarity {ratio:.2f}); confirm minimal-edit rule was followed")
+        if ratio < 0.9999 and changes == [] and status_code == "success":
+            warnings.append("changes is empty although the manuscript changed; record the main edits")
         if ratio > 0.999:
-            if scanner is not None:
-                cand_count = 0
-                for block in scanner.iter_blocks(original_text):
-                    for sent in scanner.iter_sentences(block):
-                        info = scanner.score_sentence(sent)
-                        if info["hedges"] or info["overclaims"] or info["boilerplate"]:
-                            cand_count += 1
-                if cand_count:
-                    warnings.append(f"text is unchanged but scanner found {cand_count} defensive-language candidate sentence(s); confirm original is already appropriate")
+            cand_count = 0
+            for block in scanner.iter_blocks(original_text):
+                for sent in scanner.iter_sentences(block):
+                    info = scanner.score_sentence(sent)
+                    if info["hedges"] or info["overclaims"] or info["boilerplate"]:
+                        cand_count += 1
+            if cand_count:
+                warnings.append(f"text is unchanged but scanner found {cand_count} defensive-language candidate sentence(s); confirm original is already appropriate")
+            else:
+                checks.append({"name": "no_op_ok", "status": "pass", "detail": "text unchanged and no clear defensive-language candidate found"})
 
-        orig_blocks = scanner.iter_blocks(original_text) if scanner is not None else []
-        rev_blocks = scanner.iter_blocks(revised_text) if scanner is not None else []
-        if orig_blocks and rev_blocks and len(orig_blocks) != len(rev_blocks):
+        len_ratio = len(norm_rev) / max(1, len(norm_orig))
+        checks.append({"name": "length_ratio", "status": "info", "detail": f"{len_ratio:.3f}"})
+        if len_ratio < 0.70:
+            warnings.append(f"revision is much shorter than original ({len_ratio:.2f}x); verify no facts or boundaries were over-deleted")
+        if len_ratio > 1.35:
+            warnings.append(f"revision is much longer than original ({len_ratio:.2f}x); verify no new content was added")
+
+        orig_blocks = scanner.iter_blocks(original_text)
+        rev_blocks = scanner.iter_blocks(revised_text)
+        if len(orig_blocks) != len(rev_blocks):
             warnings.append(f"paragraph count changed: original={len(orig_blocks)}, revised={len(rev_blocks)}")
-        if orig_blocks and rev_blocks and len(orig_blocks) == len(rev_blocks):
+        else:
             checks.append({"name": "paragraph_count", "status": "pass", "detail": f"{len(orig_blocks)} paragraph(s) preserved"})
 
-        # Numbers must not silently disappear or appear.
+        orig_headings = extract_headings(original_text)
+        rev_headings = extract_headings(revised_text)
+        if orig_headings != rev_headings:
+            missing_h = Counter(orig_headings) - Counter(rev_headings)
+            added_h = Counter(rev_headings) - Counter(orig_headings)
+            if missing_h:
+                warnings.append("heading(s) missing/changed: " + " | ".join(list(missing_h)[:6]))
+            if added_h:
+                warnings.append("new heading(s) added: " + " | ".join(list(added_h)[:6]))
+        else:
+            checks.append({"name": "headings", "status": "pass", "detail": f"{len(orig_headings)} heading(s) preserved"})
+
+        orig_markers = extract_markers(original_text)
+        rev_markers = extract_markers(revised_text)
+        if orig_markers != rev_markers:
+            missing_m = Counter(orig_markers) - Counter(rev_markers)
+            added_m = Counter(rev_markers) - Counter(orig_markers)
+            if missing_m:
+                warnings.append("line/section markers missing: " + ", ".join(list(missing_m)[:10]))
+            if added_m:
+                warnings.append("line/section markers added: " + ", ".join(list(added_m)[:10]))
+        else:
+            checks.append({"name": "markers", "status": "pass", "detail": f"{len(orig_markers)} marker(s) preserved"})
+
         orig_nums = Counter(NUMBER_RE.findall(original_text))
         rev_nums = Counter(NUMBER_RE.findall(revised_text))
         missing_nums = sorted((orig_nums - rev_nums).elements())
@@ -331,7 +325,6 @@ def main() -> int:
         if not missing_nums and not added_nums:
             checks.append({"name": "numeric_tokens", "status": "pass", "detail": f"all {sum(orig_nums.values())} numeric token occurrence(s) preserved"})
 
-        # Citations, references, figures/tables/URLs.
         orig_refs = Counter(m.group(0) for m in REF_RE.finditer(original_text))
         rev_refs = Counter(m.group(0) for m in REF_RE.finditer(revised_text))
         missing_refs = sorted((orig_refs - rev_refs).elements())
@@ -343,42 +336,79 @@ def main() -> int:
         if not missing_refs and not added_refs:
             checks.append({"name": "citation_tokens", "status": "pass", "detail": f"{sum(orig_refs.values())} citation/ref token occurrence(s) preserved"})
 
-        # Protected-cue sentence review.
+        orig_quotes = Counter(extract_quotes(original_text))
+        rev_quotes = Counter(extract_quotes(revised_text))
+        missing_quotes = sorted((orig_quotes - rev_quotes).elements())
+        if missing_quotes:
+            warnings.append("direct quotation(s) missing/changed in revision: " + " | ".join(q[:80] for q in missing_quotes[:12]))
+        else:
+            checks.append({"name": "direct_quotes", "status": "pass", "detail": f"{sum(orig_quotes.values())} direct quote(s) preserved"})
+
+        orig_par_cats = paragraph_categories(original_text)
+        rev_par_cats = paragraph_categories(revised_text)
+        if len(orig_par_cats) == len(rev_par_cats):
+            missing_boundary_paras: list[dict[str, Any]] = []
+            for idx, cats in enumerate(orig_par_cats, start=1):
+                missing = sorted(cats - rev_par_cats[idx - 1])
+                if not missing:
+                    continue
+                # allow a boundary to move to an immediate neighbouring paragraph
+                neigh: set[str] = set()
+                if idx - 2 >= 0:
+                    neigh |= rev_par_cats[idx - 2]
+                if idx < len(rev_par_cats):
+                    neigh |= rev_par_cats[idx]
+                still_missing = sorted(set(missing) - neigh)
+                if still_missing:
+                    missing_boundary_paras.append({"paragraph": idx, "missing_categories": still_missing})
+            if missing_boundary_paras:
+                warnings.append("boundary category/categories missing near original paragraph: " + json.dumps(missing_boundary_paras, ensure_ascii=False))
+                checks.append({"name": "paragraph_boundaries", "status": "warn", "detail": missing_boundary_paras[:12]})
+            else:
+                checks.append({"name": "paragraph_boundaries", "status": "pass", "detail": "all detected paragraph boundary categories remain in the same or adjacent paragraph"})
+        else:
+            if any(orig_par_cats) and not any(r for r in rev_par_cats):
+                warnings.append("paragraph structure changed and boundary categories are absent from revision")
+            else:
+                checks.append({"name": "paragraph_boundaries", "status": "info", "detail": "paragraph count changed; boundary categories checked globally only"})
+
+        orig_strength = strength_counts(original_text)
+        rev_strength = strength_counts(revised_text)
+        strength_increased = {k: (orig_strength.get(k, 0), rev_strength.get(k, 0)) for k in sorted(set(orig_strength) | set(rev_strength)) if rev_strength.get(k, 0) > orig_strength.get(k, 0)}
+        if strength_increased:
+            warnings.append("potential claim-strength increase (original_count -> revised_count): " + json.dumps(strength_increased, ensure_ascii=False))
+            checks.append({"name": "strength_drift", "status": "warn", "detail": strength_increased})
+        else:
+            checks.append({"name": "strength_drift", "status": "pass", "detail": "no increase in detected strong causal/universal/absolute cue counts"})
+
         orig_sents = split_sentences(original_text)
         rev_sents = split_sentences(revised_text)
         rev_norm = [normalized_text(s) for s in rev_sents]
         risky_removed: list[dict[str, Any]] = []
-        if scanner is not None:
-            for s in orig_sents:
-                info = scanner.score_sentence(s)
-                if not info["protected_cues"]:
-                    continue
-                ns = normalized_text(s)
-                best_ratio = 0.0
-                best_overlap = 0.0
-                st = token_set(ns)
-                for rs, rn in zip(rev_sents, rev_norm):
-                    ratio2 = difflib.SequenceMatcher(None, ns, rn).ratio()
-                    rt = token_set(rn)
-                    overlap = len(st & rt) / max(1, len(st))
-                    if ratio2 > best_ratio:
-                        best_ratio = ratio2
-                    if overlap > best_overlap:
-                        best_overlap = overlap
-                if best_ratio < 0.42 and best_overlap < 0.55:
-                    risky_removed.append({
-                        "sentence": s[:240],
-                        "protected_cues": info["protected_cues"],
-                        "best_similarity": round(best_ratio, 3),
-                        "best_token_overlap": round(best_overlap, 3),
-                    })
+        for s in orig_sents:
+            info = scanner.score_sentence(s)
+            if not (info["boundary_categories"] or info["negation_cues"]):
+                continue
+            ns = normalized_text(s)
+            best_ratio = 0.0
+            best_overlap = 0.0
+            st = token_set(ns)
+            for rs, rn in zip(rev_sents, rev_norm):
+                r2 = difflib.SequenceMatcher(None, ns, rn).ratio()
+                rt = token_set(rn)
+                overlap = len(st & rt) / max(1, len(st))
+                if r2 > best_ratio:
+                    best_ratio = r2
+                if overlap > best_overlap:
+                    best_overlap = overlap
+            if best_ratio < 0.42 and best_overlap < 0.55:
+                risky_removed.append({"sentence": s[:220], "boundary_categories": info["boundary_categories"], "best_similarity": round(best_ratio, 3), "best_token_overlap": round(best_overlap, 3)})
         if risky_removed:
-            warnings.append(f"{len(risky_removed)} original sentence(s) with protection cues have low similarity in revision; verify boundaries were not deleted")
+            warnings.append(f"{len(risky_removed)} original sentence(s) with boundary/negation cues have low similarity in revision; verify nothing was deleted")
             checks.append({"name": "protected_sentence_review", "status": "warn", "detail": risky_removed[:12]})
         else:
-            checks.append({"name": "protected_sentence_review", "status": "pass", "detail": "no low-similarity protected-cue sentence warning"})
+            checks.append({"name": "protected_sentence_review", "status": "pass", "detail": "no low-similarity boundary/negation sentence warning"})
 
-        # Language sanity check (CJK character ratio).
         def cjk_ratio(s: str) -> float:
             letters = re.findall(r"[A-Za-z]|[\u4e00-\u9fff]", s)
             return sum(1 for ch in letters if "\u4e00" <= ch <= "\u9fff") / max(1, len(letters))
@@ -391,30 +421,27 @@ def main() -> int:
         else:
             checks.append({"name": "language_sanity", "status": "pass", "detail": f"CJK ratio {orig_cjk:.2f} -> {rev_cjk:.2f}"})
 
-    # Placeholder guard.
     if PLACEHOLDER_RE.search(revised_text):
         errors.append("revised text contains a placeholder/TODO marker")
-        checks.append({"name": "placeholder_guard", "status": "fail", "detail": "revised text contains a placeholder/TODO marker"})
+        checks.append({"name": "placeholder_guard", "status": "fail", "detail": errors[-1]})
     else:
         checks.append({"name": "placeholder_guard", "status": "pass", "detail": "no TODO/placeholder marker"})
 
-    # Explicit locked strings found in case.json (if any).
     locked = collect_locked_strings(case_obj)
     if locked:
         missing_locked = [s for s in locked if s and s not in revised_text]
         if missing_locked:
-            errors.append(f"{len(missing_locked)} locked string(s) from case.json are missing verbatim in revision: " + " | ".join(s[:80] for s in missing_locked[:5]))
+            errors.append(f"{len(missing_locked)} locked string(s) from case.json missing verbatim: " + " | ".join(s[:80] for s in missing_locked[:5]))
+            checks.append({"name": "locked_strings", "status": "fail", "detail": errors[-1]})
         else:
             checks.append({"name": "locked_strings", "status": "pass", "detail": f"{len(locked)} locked string(s) preserved verbatim"})
     else:
-        # record that scope was considered, without failing when case.json has no explicit lock field
         raw_case = json.dumps(case_obj, ensure_ascii=False)
         if any(k in raw_case.casefold() for k in ("不得修改", "原样保留", "do not edit", "verbatim", "locked", "锁定")):
             warnings.append("case.json mentions locking/verbatim scope but no explicit locked string list was found; manually verify locked passages")
         else:
             checks.append({"name": "locked_strings", "status": "info", "detail": "no explicit locked strings found in case.json"})
 
-    # Optional audit record presence.
     audit_path: Path | None = None
     if args.audit:
         audit_path = Path(args.audit).expanduser()
@@ -424,25 +451,27 @@ def main() -> int:
                 audit_path = candidate
                 break
     if audit_path and audit_path.is_file():
-        checks.append({"name": "edit_audit_present", "status": "pass", "detail": f"{audit_path} ({audit_path.stat().st_size} bytes)"})
+        audit_text = read_text(audit_path)
+        if len(audit_text.strip()) < 120:
+            warnings.append(f"edit audit is very short ({len(audit_text.strip())} chars); record scope, evidence, decisions, second pass, and validation")
+        else:
+            checks.append({"name": "edit_audit_present", "status": "pass", "detail": f"{audit_path} ({len(audit_text.strip())} chars)"})
+        if not any(k in audit_text for k in ("E1", "证据", "evidence", "边界", "Boundary")):
+            warnings.append("edit audit does not appear to contain evidence/boundary anchors; verify the audit is substantive")
     else:
         warnings.append("edit_audit.md not found; the working audit is recommended for reproducibility")
 
     report = {
-        "validator": "validate_result.py/v1.0",
+        "validator": "validate_result.py/v2.0",
         "case_path": str(case_path),
         "result_path": str(result_path),
         "case_id": case_id,
         "status_code": status_code,
-        "summary": {
-            "errors": len(errors),
-            "warnings": len(warnings),
-            "checks": len(checks),
-        },
+        "summary": {"errors": len(errors), "warnings": len(warnings), "checks": len(checks)},
         "errors": errors,
         "warnings": warnings,
         "checks": checks,
-        "next_step": "Resolve all errors. Review every warning manually against evidence.md and the task scope before submitting.",
+        "next_step": "Resolve every error. Review every warning manually against evidence.md and the task scope; repair or document each in edit_audit.md.",
     }
     payload = json.dumps(report, ensure_ascii=False, indent=2)
     if args.out:

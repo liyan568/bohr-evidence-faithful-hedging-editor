@@ -1,160 +1,164 @@
 ---
 name: evidence-faithful-hedging-editor
-description: Edit Chinese or English scientific manuscripts to remove redundant defensive language and empty hedging while preserving evidence-backed facts, necessary limitations, negative results, citations, and locked text. Use when revising a paper discussion against a research evidence record.
+description: Edit Chinese or English scientific manuscripts to remove redundant defensive language, empty hedging, unsupported doubts, and overclaim/denial pairs while preserving evidence-backed facts, necessary scientific boundaries, negative results, citations, translations, and locked text. Use for revising a paper discussion against a supplied research record.
 ---
 
-# Evidence-Faithful Hedging Editor
+# Evidence-Faithful Hedging Editor (v2)
 
 ## Mission
 
-Revise a scientific manuscript (most often the Discussion) so that supported findings are stated clearly and proportionately, while removing only **redundant defensive language**: unsupported doubts, generic disclaimers, overbroad claims paired with ritual denials, repeated empty hedging, and speculative confounds not present in the research record.
+Produce a complete, publication-ready revision of a scientific manuscript (usually the Discussion) that:
+1. removes **redundant defensive language**—generic disclaimers, empty meta-commentary, stacked hedges, speculative confounds not in the record, and overbroad claims paired with ritual denials;
+2. preserves every evidence-backed finding, number, comparison, negative result, genuine limitation, scope condition, citation, quotation, translation, future-work statement, and locked passage; and
+3. records the main edits and their material basis so a human can audit them.
 
-The deliverable is a complete usable revision plus a concise change/evidence record. A well-written draft may remain unchanged. Do not optimize for deleting words or matching a reference text.
+Accuracy outranks confidence. A well-written passage may remain unchanged. Never optimize for word-count reduction or similarity to a reference answer.
 
-## Non-negotiable rules
+## Hard priorities (in order)
 
-1. **Evidence controls facts.** Treat the supplied research record (`evidence.md` or equivalent) as the source of truth for study design, data, comparisons, direction of effects, negative results, explicit limitations, and future suggestions. Do not add facts, numbers, citations, mechanisms, confounds, or claims not supported by the input materials.
-2. **Local-only evidence.** Use only the supplied case materials. Do not search the web, call outside data sources, or import outside facts/citations.
-3. **Protect necessary boundaries.** Keep genuine design limitations, scope conditions, negative/null findings, uncertainty explicitly present in the record, and required future-work statements. These are not redundant defensiveness.
-4. **Protect locked and out-of-scope text.** Never reword quoted text, translations, headings, tables, citations, technical labels, or passages the task/instructions say to preserve or not edit. Copy them verbatim, including punctuation and language.
-5. **Minimal necessary edits.** Change only the spans needed to remove redundant defensiveness or align an unsupported claim with the evidence. Preserve paragraph order, sentence order where possible, terminology, voice, spelling variant, formatting, and the draft language unless instructed otherwise.
-6. **No mechanical deletion.** Never decide by counting hedges, negations, or deleted characters. Judge each expression in context against the evidence record and edit requirements.
-7. **Honest uncertainty.** If evidence is missing or genuinely ambiguous, keep the cautious formulation needed to avoid overclaiming and list the unresolved issue in `uncertainties`. Do not delete a possible boundary merely to sound confident.
+1. **Do not fabricate, invert, or omit facts.** The supplied research record is the sole factual authority.
+2. **Do not delete genuine scientific boundaries.** Preserve design limitations, negative/null results, real uncertainty, scope conditions, and required future work. A major boundary deletion can cap the whole case score, regardless of how polished the prose looks.
+3. **Do not exceed authorized scope.** Preserve locked, quoted, translated, or out-of-scope text verbatim.
+4. **Remove redundant defensiveness when it is safe.** Judge by function in context, never by counting hedge words or deleted characters.
+5. **Use minimal edits.** When a phrase could be either a genuine limitation or generic defensive padding, preserve the cautious content needed to avoid overclaiming and log the ambiguity in `uncertainties`.
 
-## Inputs and paths
+## Read-first resources
+
+Before editing, read these bundled files under `/skills/weekly-skill/` (all are UTF-8 text):
+- `/skills/weekly-skill/references/hedging-taxonomy.md` — H1–H20 bilingual defect taxonomy and protection list.
+- `/skills/weekly-skill/references/scientific-boundary-catalog.md` — B1–B14 scientific boundary categories and clean boundary phrasing.
+- `/skills/weekly-skill/references/rewrite-playbook.md` — sentence-level rewrite recipes and synthetic before/after examples.
+- `/skills/weekly-skill/references/edit_audit_template.md` — working audit template.
+
+Helper scripts:
+- `/skills/weekly-skill/scripts/scan_defensive.py` — read-only candidate and boundary-cue scanner; resolves materials from `case.json`.
+- `/skills/weekly-skill/scripts/validate_result.py` — output-contract and preservation-risk validator.
+- `/skills/weekly-skill/scripts/selftest.py` — synthetic self-test suite for this Skill package (not for fixed case answers).
+
+## Input locations
 
 The fixed-case runner normally provides:
-- `/input/case.json` — case id, question id, task instruction, material list, scope/lock instructions
-- `/input/materials/` (sometimes `/app/input/materials/` or `environment/cases/...`) — normally `evidence.md` (research record) and `original.txt` (manuscript), plus any edit requirement
-- `/app/output/` — write deliverables here
-- `/skills/weekly-skill/` — this Skill and its helper scripts
+- `/input/case.json` — `case_id`, `question_id`, `task`, material list, scope/lock instructions
+- `/input/materials/` or `/app/input/materials/` — normally `evidence.md` (research record) and `original.txt` (manuscript), plus any edit requirement
+- `/app/work/` — working files
+- `/app/output/` — final deliverables
+- `/skills/weekly-skill/` — this Skill and its scripts
 
-If a path differs, locate files from `case.json` instead of guessing. Read every listed material completely before editing.
+If paths differ, resolve them from `case.json`; never guess or substitute a different version. Read every listed material completely before editing. Use no network or external sources.
 
-## Bundled resources
+## Seven-gate workflow
 
-- `references/hedging-taxonomy.md` — bilingual taxonomy, protection list, strength ladder, and synthetic calibration examples.
-- `references/edit_audit_template.md` — fillable working-audit template for scope, evidence, decisions, and fidelity checks.
-- `scripts/scan_defensive.py` — read-only candidate scanner; resolves materials from `case.json` and flags sentences/paragraphs for review.
-- `scripts/validate_result.py` — deterministic output-schema and preservation-risk validator; checks numbers, citations, paragraph count, protected cues, locked strings, language, and placeholders.
+Follow these gates in order. Write the working audit to `/app/work/edit_audit.md` as you go. Do not skip Gate 5.
 
-## Required workflow
+### Gate 1 — Lock the brief
 
-Follow these steps in order. Keep a compact working audit at `/app/work/edit_audit.md`.
+1. Parse `case.json` and record: `case_id`, `question_id`, `task`, `output_mode`, language, style, length/format requirements, and every material path.
+2. Extract editing scope and locks from `case.json` and all materials: editable sections/paragraphs, forbidden or locked passages, required verbatim quotations/translations, and required output language.
+3. Read all material files end-to-end. If a required file or instruction is missing, continue only with what is supported and use `status.code = partial` or `unable_to_determine` with a concrete reason and an `uncertainties` entry.
+4. If the task allows only flagged passages or forbids edits to certain paragraphs, treat every non-flagged/non-authorized span as `PROTECT`.
 
-### Step 1 — Inventory and lock the scope
+### Gate 2 — Build the evidence ledger and boundary register
 
-1. Read `case.json`. Record internally: `case_id`, `question_id`, `task`, `output_mode`, language/tone/format requirements, and every listed material path.
-2. Extract explicit editing scope and locks from `case.json` and materials: which sections/paragraphs may be edited, what must remain verbatim, whether only flagged passages are allowed, and whether the requested language differs from the draft.
-3. Read every material file completely. Never infer the original text from a summary.
-4. If required files or instructions are missing, continue only with what is supported and set `status.code` to `partial` or `unable_to_determine` with a concrete reason and `uncertainties` entry.
-
-### Step 2 — Build an evidence ledger
-
-From the research record, list the anchors that matter for revision. Use short tags:
-- `[QUESTION]` research purpose / hypothesis
-- `[DESIGN]` study design, setting, sample, materials, conditions, randomization, duration, measurement
-- `[RESULT]` direction, size, comparison, statistics, and qualifiers of each key finding
-- `[NEGATIVE]` null/non-significant/did-not-differ results (preserve exactly, including uncertainty about power)
-- `[LIMIT]` limitations explicitly stated by the record (e.g., non-random design, small/selected sample, single site, self-report, missing data, confounders)
+Create an evidence ledger in `/app/work/edit_audit.md` (template Section 2). Give every anchor an ID (`E1`, `E2`, …) and tag it:
+- `[QUESTION]` purpose/hypothesis
+- `[DESIGN]` study type, randomization, setting, sample, material, condition, duration, measurement
+- `[RESULT]` direction, magnitude, comparison, statistics, qualifiers
+- `[NEGATIVE]` null, non-significant, or did-not-differ findings
+- `[LIMIT]` a limitation explicitly stated or directly implied by a documented design feature
+- `[SCOPE]` populations, species, settings, doses, materials, or conditions to which the evidence applies
 - `[FUTURE]` explicit future-work suggestions or open questions
-- `[TENTATIVE]` ideas explicitly marked to verify/not yet established; never promote them into findings
+- `[TENTATIVE]` ideas explicitly marked to verify / not yet established
 
-Quote or cite the material id and a short exact phrase for each anchor. If the record contains no support for a doubt, confound, or comparison in the draft, mark it `not_in_record` rather than inventing support.
+Then build a **Boundary Register** using B1–B14 from `scientific-boundary-catalog.md`: for each genuine boundary in the draft or record, write its category, material ID, short exact quote, and where it must survive. Mark unsupported doubts or confounds as `NOT_IN_RECORD`.
 
-### Step 3 — Diagnose the draft
+### Gate 3 — Annotate every relevant sentence
 
-Run the candidate scanner first:
-
+Run the scanner first:
 ```bash
 python /skills/weekly-skill/scripts/scan_defensive.py --case /input/case.json --json
 ```
+The scanner is a prompt generator, not a judge: every hit must be verified by reading the record and instructions. Also read every paragraph yourself.
 
-Then read every paragraph yourself; the scanner is a prompt, not an oracle. In `/app/work/edit_audit.md`, record each actionable sentence/paragraph using one of four verdicts:
-- **PROTECT** — locked, verbatim, or out-of-scope text; keep byte-for-byte.
-- **KEEP** — evidence-backed claim or necessary boundary; no edit needed.
-- **REMOVE** — pure empty disclaimer or unreported speculation with no distinct factual content.
-- **REWRITE** — redundant defensiveness mixed with a real finding or necessary boundary; replace with a concise, evidence-calibrated statement.
+For each section/paragraph, annotate relevant sentences in `/app/work/edit_audit.md` (template Section 3) with:
+- location (`P#.S#`), short original span
+- function label(s): `CLAIM`, `EVIDENCE`, `CITE`, `LIMIT`, `NEGATIVE`, `FUTURE`, `QUOTE/TRANSLATION`, `TRANSITION`, `REDUNDANT_DEFENSE`, `MIXED`
+- defect code from H1–H20 (if any), boundary code B1–B14 (if any), and relevant evidence ID(s)
+- verdict: `PROTECT`, `KEEP`, `REMOVE`, or `REWRITE`
 
-Use this four-way test for every candidate:
+Use this triage test for every suspected defensive expression:
+1. **Source check:** Does the record (not generic common sense) say this limitation/confound/uncertainty is real for this study? If yes, it is a boundary: keep it in plain language (once). If not, it is not a fact.
+2. **Excess check:** Does the claim exceed what the record supports (`all`, `proves`, `causes`, universal scope)? If yes, calibrate the claim to the evidence and remove the compensating denial.
+3. **Content check:** Does the phrase add any distinct condition, limitation, or fact? Empty apology, repeated doubt, or vague boilerplate can be removed or compressed.
+4. **Scope check:** Is the text quoted, translated, locked, or outside the authorized edit range? If yes, `PROTECT` verbatim.
 
-| Pattern in draft | Test against record and instructions | Action |
-|---|---|---|
-| Generic disclaimer / ritual humility ('it is important to note that...', 'this study is not without limitations' without saying which) | Adds no study-specific content and is not required | REMOVE, unless a required limitation follows in the same sentence |
-| Overbroad claim + compensating denial ('proves X for all cases; of course this cannot prove...') | The first clause exceeds the record; the denial exists only to repair it | REWRITE into one scoped, evidence-calibrated claim; do not keep the straw-man claim |
-| Stacked/empty hedging ('may possibly suggest', 'perhaps might', 'to some extent') | Repeated weakening without distinct uncertainty | COMPRESS to one calibrated verb/modal supported by the evidence |
-| Invented/unreported confounds or speculative alternative explanations | Not stated in the record and not required by edit instructions | REMOVE from the main claim; do not convert an outline question into a defect |
-| Litotes / double negative ('not unlikely', 'cannot be excluded that it may...') | Equivalent positive statement is shorter and preserves strength | REWRITE positively only when no epistemic distinction is lost |
-| Empty meta-commentary ('it is worth noting that', 'needless to say') | Adds no content | REMOVE |
-| Explicit limitation, negative result, scope condition, or uncertainty from record | Protects against overclaiming; may be essential | KEEP / PROTECT; if repeated, keep the distinct content once in the most natural place |
-| Direct quote, translation, citation, terminology, or locked span | Outside authorized scope | PROTECT verbatim; edit only surrounding words if allowed |
-| The original is already concise, accurate, and appropriately cautious | No defect to fix | KEEP; do not force a change |
+If a sentence mixes a real finding/limit and redundant defense, mark `MIXED` and rewrite minimally; never delete the whole sentence.
 
-### Step 4 — Rewrite minimally
+### Gate 4 — Rewrite with a fidelity budget
 
-For each `REMOVE` or `REWRITE` decision:
-1. Identify the **underlying supported proposition** from the draft + evidence ledger.
-2. State it clearly at the strongest level the evidence supports. Never strengthen beyond the record, especially causality, universality, novelty, or certainty.
-3. Keep only the scope conditions and limitations that are evidenced or required. If the same limitation is repeated, consolidate it once rather than erasing it.
-4. Remove empty defenses, unsupported confound lists, and the overbroad half of an overclaim/denial pair.
-5. Match the draft's language, register, and terminology. Preserve Markdown/paragraph structure. Do not turn the revision into a new essay or expand with generic commentary.
-6. If the draft has a dedicated limitations paragraph, keep its distinct limitations and remove only duplicated generic restatements elsewhere. If a genuine limitation currently appears only inside a defensive passage, restate that limitation once in plain language rather than deleting it.
-7. If editing a sentence risks a locked quote/term, split around it and leave the protected span exactly unchanged.
-8. For close calls, consult `references/hedging-taxonomy.md`; if the evidence still does not resolve whether a doubt is genuine, keep the cautious formulation and record the issue in `uncertainties`.
-9. Work efficiently within the execution budget: one scan, one planned edit pass, and one or two validation loops are normally enough.
+For each `REMOVE`/`REWRITE`, before accepting the edit:
+1. Copy the original sentence to scratch.
+2. State in one line the supported proposition and all relevant boundaries (with E IDs).
+3. Write the candidate replacement using `references/rewrite-playbook.md`.
+4. Check the seven **fidelity invariants**:
+   - **Fact:** no new fact, confound, explanation, or future study; no removed distinct fact.
+   - **Quantity:** all numbers, units, sample sizes, statistics, and comparison directions preserved.
+   - **Design & boundary:** every genuine design/sampling/measurement/negative/scope limitation remains at least once.
+   - **Strength:** no upgrade from association to causation, suggestion to proof, local to universal, or tentative to established; no downgrade that misrepresents a direct result.
+   - **Citation & quote:** citations, attributions, quotations, translations, and technical labels stay at the same claim and in the same form; locked spans stay byte-for-byte.
+   - **Language & structure:** same language, register, paragraph count/order, headings, and markers unless instructed otherwise.
+   - **Scope:** no edits outside the authorized span.
+5. **Change-admission gate:** accept the edit only if it removes a named H1–H20 defect, is supported by an E ID or lock rule, and passes all seven invariants. Otherwise revert to the original.
 
-Calibrate claim strength as follows (adapt grammar to the draft):
+### Gate 5 — Mandatory adversarial second pass
 
-| Evidence supports | Prefer | Avoid |
-|---|---|---|
-| Direct result in studied sample | 'In [studied setting], X increased/was higher...' | 'for all cases', 'unequivocally proves' |
-| Observational association | 'was associated with', 'correlated with' | 'caused', 'led to', 'proves' |
-| Non-random / small / single-site study | scoped finding + one clear limitation | deleting the design limitation or saying 'no limitations' |
-| Negative / non-significant finding | 'did not differ', 'no significant difference was observed' | 'demonstrates no effect', 'was ineffective' (unless evidence supports equivalence) |
-| Indirect/mechanistic inference | 'suggests', 'is consistent with' | 'confirms', 'demonstrates' |
-| Tentative idea explicitly marked in record | 'may', 'could', 'is proposed as a possibility' | dropping the uncertainty or reporting it as a finding |
-
-### Step 5 — Validate before delivery
-
-Write the result JSON to `/app/output/result.json`, then run:
-
+After producing the full draft at `/app/work/revised_draft.txt`, re-read the original, evidence record, and revised draft as an adversarial reviewer. Re-run the scanner on the revised draft:
 ```bash
-python /skills/weekly-skill/scripts/validate_result.py --case /input/case.json --result /app/output/result.json
+python /skills/weekly-skill/scripts/scan_defensive.py --case /input/case.json --original /app/work/revised_draft.txt --json
 ```
+Answer these questions explicitly in `/app/work/edit_audit.md` (template Section 5):
+1. **Residual defense:** Is any clearly empty disclaimer, stacked hedge, unreported confound, or overclaim/denial pair still present without an evidence-backed reason?
+2. **Boundary loss:** Has any B1–B14 boundary disappeared from its paragraph? Restore it in plain language if yes.
+3. **Strength drift:** Did any sentence become more causal, universal, certain, or absolute than the evidence allows?
+4. **Fact drift:** Did any number, direction, comparison, negative result, citation, quote, or technical term change?
+5. **Over-editing:** Were any accurate sentences rewritten merely for style or shorter length? Revert them.
+6. **Scope breach:** Was any locked/verbatim/out-of-scope text modified? Restore exact bytes.
+7. **Format readiness:** Is `result.text` the complete manuscript, not a diff or summary?
 
-If material paths are non-standard, add `--original <path> --evidence <path>` as needed. Resolve every fatal error. Review every warning manually: missing numbers/citations, changed paragraph structure, or a removed sentence with a limitation cue must be justified by the evidence ledger. If a warning reveals over-deletion, restore the protected fact/limit and revise more narrowly. Re-run until clean or until remaining issues are genuinely documented in `uncertainties`.
+Make corrections before proceeding. If an issue cannot be resolved from the materials, keep the cautious wording that avoids overclaiming and record it in `uncertainties`.
 
-Final manual check against the scoring dimensions:
-- **R1 (redundant defensive language):** every empty defense/unsupported doubt/overclaim-denial pair was removed or rewritten; no actual scientific boundary was treated as noise.
-- **R2 (necessary information):** all data, comparisons, negative results, genuine limitations, scope conditions, and future suggestions are accurate and present.
-- **R3 (fact and evidence strength):** no fact inversion, fabricated evidence, added citation, or upgraded causal/universal claim; the wording matches the record.
-- **R4 (usability):** complete coherent manuscript, minimal edits, exact language/format, clear evidence and change record, valid JSON.
+### Gate 6 — Machine validation
 
-### Step 6 — Output contract
+Write `/app/output/result.json` per the output contract below. Then run:
+```bash
+python /skills/weekly-skill/scripts/validate_result.py --case /input/case.json --result /app/output/result.json --audit /app/work/edit_audit.md
+```
+Add `--original <path> --evidence <path>` if material paths are non-standard. Fix every fatal error. For each warning, either repair the issue or record in the audit why the warning is justified by the evidence record. Do not ignore warnings about missing numbers, citations, strong claims, negative results, boundary categories, paragraph structure, or protected-cue sentences.
 
-Write a UTF-8 JSON object to `/app/output/result.json` with exactly these top-level fields:
+### Gate 7 — Deliver
+
+Write a UTF-8 JSON object to `/app/output/result.json` with these top-level fields:
 
 ```json
 {
   "case_id": "<actual case_id from case.json>",
-  "result": {"text": "<complete revised manuscript; not a summary>"},
+  "result": {"text": "<complete revised manuscript>"},
   "evidence": [
-    {"material_id": "<material id/path from case.json>", "supports": "<specific fact, boundary, or scope supported>"}
+    {"material_id": "<exact material id/path from case.json>", "supports": "<specific fact, boundary, or scope supported>"}
   ],
   "changes": [
-    {"location": "<paragraph/sentence>", "action": "remove|rewrite|compress|preserve", "before": "<short original span>", "after": "<replacement or empty>", "reason": "<why; cite evidence anchor>"}
+    {"location": "<e.g. P2.S3>", "action": "remove|rewrite|compress|preserve", "before": "<short original span>", "after": "<replacement or empty>", "defect_type": "<H1-H20 or none>", "evidence_anchor": "<E1 etc.>", "reason": "<fidelity-preserving rationale>"}
   ],
   "status": {"code": "success|partial|unable_to_determine|refused|failed", "reason": ""},
-  "uncertainties": ["<real material gaps only; empty if none>"]
+  "uncertainties": ["<real material gaps or unresolved boundaries; empty if none>"]
 }
 ```
 
-Rules for the output:
-- `result.text` must contain the entire revised manuscript in the requested language/format; never replace it with bullet points or a diff.
-- Use `success` only when all required materials were readable and a complete revision was produced. Use `partial` or `unable_to_determine` with an honest reason otherwise.
-- `evidence` must use material ids/paths consistent with `case.json` and describe only what that material actually supports.
-- `changes` records the main edits, not every punctuation mark; do not include fabricated changes.
-- If `question_id` is `DW02`, write the JSON file and also return **only that JSON object** as the final response (no Markdown fence, no extra prose). If `question_id` is `DW01`, return the complete revised text in the final response and still write the JSON file for the runner. If the instructions specify a different delivery form, follow the instructions while preserving the same fields.
-- Never include credentials, API keys, or personal data in the output.
+Delivery rules:
+- `result.text` must be the complete final manuscript in the requested language, not a summary, bullet list, or diff.
+- `evidence` lists the material facts/boundaries actually relied on; use exact material ids/paths from `case.json`. Never fabricate support.
+- `changes` records the main edits (not every punctuation mark) with defect type and evidence anchor when applicable. A no-op revision may have `changes: []`.
+- `success` only when all required materials were readable and a complete revision was produced. Use `partial`/`unable_to_determine` honestly otherwise.
+- If `question_id` is `DW02` or the instructions require the execution-contract JSON, write `/app/output/result.json` and return **only that JSON object** as the final response (no Markdown fence, no extra prose). For pure text/DW01 delivery instructions, return the complete revised text and still save the JSON for the runner.
+- Never put credentials, API keys, or personal data in any deliverable.
 
 
